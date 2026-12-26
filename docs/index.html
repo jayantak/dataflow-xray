@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dataflow-xray: watch a data pipeline lose an event</title>
+<meta name="description" content="An agent skill that shows where a data pipeline can lose, duplicate or reorder data, on one interactive page you can step through.">
+<meta property="og:title" content="dataflow-xray">
+<meta property="og:description" content="Watch your data pipeline lose an event, before it does.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://jayantak.github.io/dataflow-xray/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+@font-face { font-family: "Instrument Sans Variable"; font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; src: url(fonts/instrument-sans.woff2) format("woff2"); }
+:root {
+  color-scheme: light dark;
+  --base: light-dark(#dbe7ea, #06181f);
+  --film: light-dark(#f3f9fa, #0b2630);
+  --ink: light-dark(#0d2a33, #d3e8ec);
+  --soft: light-dark(#47636c, #8fb0b8);
+  --rule: light-dark(#b9ced3, #1d414d);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--base); color: var(--ink); font: 400 17px/1.5 "Instrument Sans Variable", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+h1, h2, p { margin: 0; }
+a { color: inherit; text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+main { max-width: 1240px; margin: 0 auto; padding: 0 28px 64px; }
+header { padding: 56px 0 40px; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px 56px; align-items: end; }
+h1 { font-size: clamp(40px, 6vw, 76px); line-height: 1; font-weight: 620; font-stretch: 82%; letter-spacing: -.025em; text-wrap: balance; }
+header p { color: var(--soft); text-wrap: pretty; }
+header p strong { color: var(--ink); font-weight: 650; }
+h2 { font-size: 27px; line-height: 1.12; font-weight: 620; font-stretch: 84%; letter-spacing: -.014em; text-wrap: balance; }
+.show { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px 28px; }
+.show a { display: block; text-decoration: none; }
+.show a:hover h2 { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.show img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); }
+.show .first { grid-column: 1 / -1; }
+.show h2 { margin: 16px 0 6px; }
+.show .first h2 { font-size: clamp(27px, 3vw, 38px); }
+.show p { color: var(--soft); font-size: 16px; max-width: 74ch; text-wrap: pretty; }
+.get { margin-top: 64px; padding-top: 28px; border-top: 1px solid var(--rule); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px 56px; }
+pre { margin: 14px 0 0; padding: 14px 16px; background: var(--film); font: 500 14px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.get p { margin-top: 14px; color: var(--soft); font-size: 16px; }
+@media (max-width: 860px) {
+  main { padding: 0 16px 48px; }
+  header { padding: 32px 0 28px; }
+  header, .show, .get { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Watch your pipeline lose an event, before it does</h1>
+    <p><strong>dataflow-xray</strong> is a skill for coding agents. Ask your agent to review an outbox, a queue or a stream. It draws one page that shows where data can be lost, duplicated or reordered, and you step through it.</p>
+  </header>
+  <div class="show">
+    <a class="first" href="outbox-by-position.html">
+      <picture><source srcset="img/outbox-by-position-dark.png" media="(prefers-color-scheme: dark)"><img src="img/outbox-by-position.png" width="1280" height="800" alt="A chart with six hops down the side and eight steps across. The line for order 1041 turns crimson in the outbox table and stops. The line for order 1042 reaches the warehouse."></picture>
+      <h2>An order is paid, and the warehouse never hears about it</h2>
+      <p>An outbox relay remembers the last id it read. Ids can commit out of order, so it can read past a row that is still on its way. Run against a real Postgres.</p>
+    </a>
+    <a href="kafka-early-commit.html">
+      <picture><source srcset="img/kafka-early-commit-dark.png" media="(prefers-color-scheme: dark)"><img loading="lazy" src="img/kafka-early-commit.png" width="1280" height="800" alt="A chart of a Kafka consumer. The line for order 72 ends in a crimson cross when the consumer dies."></picture>
+      <h2>Kafka auto commit runs ahead of the work</h2>
+      <p>The offset is saved while an order still waits in memory. Then the pod dies.</p>
+    </a>
+    <a href="marker-before-work.html">
+      <picture><source srcset="img/marker-before-work-dark.png" media="(prefers-color-scheme: dark)"><img loading="lazy" src="img/marker-before-work.png" width="1280" height="800" alt="A chart of a queue worker. The message goes back to the queue after a crash, and the worker then skips it."></picture>
+      <h2>The duplicate check eats the retry</h2>
+      <p>A worker marks a message as seen, crashes, and skips it when it comes back.</p>
+    </a>
+    <a href="dedupe-is-not-order.html">
+      <picture><source srcset="img/dedupe-is-not-order-dark.png" media="(prefers-color-scheme: dark)"><img loading="lazy" src="img/dedupe-is-not-order.png" width="1280" height="800" alt="A chart of two workers. Event 2 overtakes event 1 in the queue, and event 1 then overwrites it in the search index."></picture>
+      <h2>Two workers, and the old value wins</h2>
+      <p>Skipping seen event ids stops repeats. It does nothing about a late event.</p>
+    </a>
+  </div>
+  <section class="get">
+    <div>
+      <h2>Install it</h2>
+      <pre>/plugin marketplace add jayantak/dataflow-xray
+/plugin install dataflow-xray@dataflow-xray</pre>
+      <p>That is for Claude Code. For other agents that read skills: <code>npx skills add jayantak/dataflow-xray</code></p>
+    </div>
+    <div>
+      <h2>Then ask</h2>
+      <pre>Can our outbox relay lose events? Show me.</pre>
+      <p>The page is one HTML file that works offline. <a href="https://github.com/jayantak/dataflow-xray">Source, format and limits on GitHub</a>.</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

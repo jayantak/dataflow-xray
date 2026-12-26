@@ -1,0 +1,99 @@
+{
+  "title": "Invoice requests",
+  "subtitle": "A worker remembers message ids so that a repeat makes no second invoice",
+  "hops": [
+    {"id": "billing", "name": "Billing API", "short": "Billing", "kind": "service"},
+    {"id": "queue", "name": "SQS queue", "short": "Queue", "kind": "queue"},
+    {"id": "worker", "name": "Worker", "kind": "service"},
+    {"id": "seen", "name": "Seen messages", "short": "Seen", "kind": "store"},
+    {"id": "invoices", "name": "Invoices table", "short": "Invoices", "kind": "sink"}
+  ],
+  "designs": {"before": "Mark, then work", "after": "One transaction"},
+  "events": [{"id": "1", "key": "Invoice 88", "label": "invoice 88"}],
+  "evidence": {
+    "design": {"kind": "assumed", "why": "A design written for this example. Nothing was run."},
+    "sqs": {"kind": "assumed", "why": "AWS documentation. Not run against SQS."}
+  },
+  "lenses": {
+    "loss": {
+      "before": {
+        "headline": "The retry is skipped. Nobody is ever invoiced.",
+        "summary": "The worker marks a message as seen before it does the work. A crash in between turns the duplicate check against the only retry.",
+        "result": "fails",
+        "hops": {
+          "billing": {"does": "Asks for one invoice per order.", "evidence": "design"},
+          "queue": {"does": "Hands a message out again if the worker does not delete it in time.", "evidence": "sqs"},
+          "worker": {"does": "Marks the message as seen, then writes the invoice.", "flag": "breaks", "evidence": "design"},
+          "seen": {"does": "Remembers the id of every message that was started, not finished.", "flag": "weak", "evidence": "design"},
+          "invoices": {"does": "Holds what was written. Nothing here shows that 88 is missing.", "evidence": "design"}
+        },
+        "steps": [
+          {"say": "Billing asks for invoice 88. Message {1} goes on the queue.", "evidence": "design", "do": [
+            {"do": "start", "event": "1", "at": "billing"},
+            {"do": "move", "event": "1", "from": "billing", "to": "queue"}]},
+          {"say": "The worker takes {1}. It has not seen this id before.", "evidence": "design", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "worker"}]},
+          {"say": "It marks {1} as seen, and commits that on its own.", "evidence": "design", "do": [
+            {"do": "state", "at": "seen", "text": "1 is marked seen"}]},
+          {"say": "The worker crashes before it writes the invoice.", "evidence": "design", "do": [
+            {"do": "crash", "at": "worker"}]},
+          {"say": "Nobody deleted {1}, so the queue makes it available again. This is the retry that should save the day.", "evidence": "sqs", "do": [
+            {"do": "move", "event": "1", "from": "worker", "to": "queue"},
+            {"do": "restart", "at": "worker"}]},
+          {"say": "The worker takes {1}, finds the mark, and deletes the message as a repeat. Invoice 88 is never written.", "evidence": "design", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "worker"},
+            {"do": "skip", "event": "1", "at": "worker", "label": "skipped as a repeat", "wrong": true},
+            {"do": "missing", "event": "1", "at": "invoices"}]}
+        ]
+      },
+      "after": {
+        "headline": "The crash undoes the mark, so the retry works.",
+        "summary": "The mark and the invoice commit together. After a crash there is either both or neither.",
+        "result": "none-found",
+        "hops": {
+          "billing": {"does": "Asks for one invoice per order.", "evidence": "design"},
+          "queue": {"does": "Hands a message out again if the worker does not delete it in time.", "evidence": "sqs"},
+          "worker": {"does": "Writes the mark and the invoice in one transaction.", "evidence": "design"},
+          "seen": {"does": "Remembers only messages whose invoice was written.", "evidence": "design"},
+          "invoices": {"does": "Lives in the same database as the marks, so both can commit together.", "evidence": "design"}
+        },
+        "steps": [
+          {"say": "Billing asks for invoice 88. Message {1} goes on the queue.", "evidence": "design", "do": [
+            {"do": "start", "event": "1", "at": "billing"},
+            {"do": "move", "event": "1", "from": "billing", "to": "queue"}]},
+          {"say": "The worker takes {1}. It has not seen this id before.", "evidence": "design", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "worker"}]},
+          {"say": "It opens a transaction and adds the mark. Nothing is committed yet.", "evidence": "design", "do": [
+            {"do": "state", "at": "seen", "text": "mark not committed"}]},
+          {"say": "The worker crashes. The database rolls the mark back.", "evidence": "design", "do": [
+            {"do": "crash", "at": "worker"},
+            {"do": "state", "at": "seen", "text": ""}]},
+          {"say": "Nobody deleted {1}, so the queue makes it available again.", "evidence": "sqs", "do": [
+            {"do": "move", "event": "1", "from": "worker", "to": "queue"},
+            {"do": "restart", "at": "worker"}]},
+          {"say": "The worker takes {1}, finds no mark, and commits the mark and the invoice together.", "evidence": "design", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "worker"},
+            {"do": "state", "at": "seen", "text": "1 is marked seen"},
+            {"do": "land", "event": "1", "from": "worker", "to": "invoices", "value": "written once"}]}
+        ]
+      }
+    }
+  },
+  "assumptions": [
+    {"text": "The marks and the invoices are in one database. An email or a payment call can't join that transaction and needs its own idempotency key."},
+    {"text": "The queue keeps the message for longer than the worker is down."},
+    {"text": "The sequences shown were chosen by hand. Other sequences were not searched."}
+  ],
+  "fix": {
+    "changes": [
+      {"title": "Mark and work commit together", "why": "A crash can no longer leave a mark without an invoice.", "diff": [
+        "  begin",
+        "  insert into seen (message_id) values (%s)",
+        "- commit",
+        "- begin",
+        "  insert into invoices (id, total) values (%s, %s)",
+        "  commit"]}
+    ],
+    "cost": "What it costs: the transaction stays open while the invoice is written, and the marks need a cleanup job."
+  }
+}

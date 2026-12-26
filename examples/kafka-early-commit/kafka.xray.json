@@ -1,0 +1,102 @@
+{
+  "title": "Orders to fraud checks",
+  "subtitle": "One Kafka topic feeds three consumer groups. This is the fraud group",
+  "hops": [
+    {"id": "checkout", "name": "Checkout", "short": "App", "kind": "service"},
+    {"id": "topic", "name": "Orders topic", "short": "Topic", "kind": "store"},
+    {"id": "consumer", "name": "Fraud consumer", "short": "Consumer", "kind": "service"},
+    {"id": "scores", "name": "Scores table", "short": "Scores", "kind": "sink"}
+  ],
+  "branches": [
+    {"after": "topic", "name": "Shipping group", "note": "keeps its own offset, not drawn"},
+    {"after": "topic", "name": "Email group", "note": "keeps its own offset, not drawn"}
+  ],
+  "designs": {"before": "Auto commit", "after": "Commit after the write"},
+  "events": [
+    {"id": "1", "key": "Order 71", "label": "order 71"},
+    {"id": "2", "key": "Order 72", "label": "order 72"}
+  ],
+  "evidence": {
+    "design": {"kind": "assumed", "why": "A design written for this example. Nothing was run."},
+    "kafka": {"kind": "assumed", "why": "Kafka consumer documentation. Not run against Kafka."}
+  },
+  "lenses": {
+    "loss": {
+      "before": {
+        "headline": "Order 72 ships without a fraud check.",
+        "summary": "The consumer hands orders to a thread pool and polls again. A later poll commits their offsets, finished or not. Then the pod dies.",
+        "result": "fails",
+        "hops": {
+          "checkout": {"does": "Puts one message on the topic for each order.", "evidence": "design"},
+          "topic": {"does": "Keeps every message. Each group remembers how far it has read.", "evidence": "kafka"},
+          "consumer": {"does": "Commits offsets on poll, while orders still wait in memory.", "flag": "breaks", "evidence": "kafka"},
+          "scores": {"does": "Holds one score per order. Nothing here shows that one is missing.", "evidence": "design"}
+        },
+        "steps": [
+          {"say": "Checkout publishes two orders, {1} and {2}.", "evidence": "design", "do": [
+            {"do": "write", "event": "1", "from": "checkout", "to": "topic"},
+            {"do": "write", "event": "2", "from": "checkout", "to": "topic"}]},
+          {"say": "The consumer polls, gets both, and hands them to its thread pool.", "evidence": "design", "do": [
+            {"do": "read", "by": "consumer", "at": "topic", "asks": "poll()", "gets": ["1", "2"]}]},
+          {"say": "It keeps polling. When auto commit is due, a poll saves the position after {2}, but neither order has a score yet.", "evidence": "kafka", "do": [
+            {"do": "position", "at": "topic", "by": "consumer", "after": "2"}]},
+          {"say": "A thread finishes {1} and writes its score.", "evidence": "design", "do": [
+            {"do": "land", "event": "1", "from": "consumer", "to": "scores", "value": "scored low"}]},
+          {"say": "The pod is killed. Order {2} was still waiting in memory, so it is gone.", "evidence": "design", "do": [
+            {"do": "crash", "at": "consumer"}]},
+          {"say": "A new pod starts at the saved position. Kafka has nothing newer to give it, so {2} never gets a score.", "evidence": "kafka", "do": [
+            {"do": "restart", "at": "consumer"},
+            {"do": "read", "by": "consumer", "at": "topic", "asks": "poll()", "gets": []},
+            {"do": "missing", "event": "2", "at": "scores"}]}
+        ]
+      },
+      "after": {
+        "headline": "Both orders are read again, and both get a score.",
+        "summary": "The pod dies at the same point. The offset was not saved yet, so the new pod starts from the first order.",
+        "result": "none-found",
+        "hops": {
+          "checkout": {"does": "Puts one message on the topic for each order.", "evidence": "design"},
+          "topic": {"does": "Keeps every message. Each group remembers how far it has read.", "evidence": "kafka"},
+          "consumer": {"does": "Commits an offset only after the scores are written. A crash repeats work.", "flag": "weak", "evidence": "design"},
+          "scores": {"does": "Keeps one row per order, so writing a score twice changes nothing.", "evidence": "design"}
+        },
+        "steps": [
+          {"say": "Checkout publishes two orders, {1} and {2}.", "evidence": "design", "do": [
+            {"do": "write", "event": "1", "from": "checkout", "to": "topic"},
+            {"do": "write", "event": "2", "from": "checkout", "to": "topic"}]},
+          {"say": "The consumer polls and gets both.", "evidence": "design", "do": [
+            {"do": "read", "by": "consumer", "at": "topic", "asks": "poll()", "gets": ["1", "2"]}]},
+          {"say": "It scores {1} first. The offset stays where it was.", "evidence": "design", "do": [
+            {"do": "land", "event": "1", "from": "consumer", "to": "scores", "value": "scored low"}]},
+          {"say": "The pod is killed with {2} still in memory.", "evidence": "design", "do": [
+            {"do": "crash", "at": "consumer"}]},
+          {"say": "A new pod starts. No offset was saved, so Kafka gives it both orders again.", "evidence": "kafka", "do": [
+            {"do": "restart", "at": "consumer"},
+            {"do": "read", "by": "consumer", "at": "topic", "asks": "poll()", "gets": ["1", "2"]}]},
+          {"say": "It writes {1} over the same row, writes {2}, and only then saves the position.", "evidence": "design", "do": [
+            {"do": "land", "event": "1", "from": "consumer", "to": "scores", "value": "scored low"},
+            {"do": "land", "event": "2", "from": "consumer", "to": "scores", "value": "scored high"},
+            {"do": "position", "at": "topic", "by": "consumer", "after": "2"}]}
+        ]
+      }
+    }
+  },
+  "assumptions": [
+    {"text": "Auto commit saves the offsets that the last poll returned, whether or not the work is finished.", "link": "https://kafka.apache.org/documentation/#consumerconfigs_enable.auto.commit"},
+    {"text": "Both orders are in the same partition, and one consumer owns it."},
+    {"text": "A group with no saved offset starts from the earliest message. The Kafka default is the latest, which would skip both orders.", "design": "after", "link": "https://kafka.apache.org/documentation/#consumerconfigs_auto.offset.reset"},
+    {"text": "The sequences shown were chosen by hand. Other sequences were not searched."}
+  ],
+  "fix": {
+    "changes": [
+      {"title": "Commit after the write", "why": "The saved position never gets ahead of the finished work.", "diff": [
+        "- enable.auto.commit = true",
+        "+ enable.auto.commit = false",
+        "+ consumer.commitSync()   # after every order in the batch has a score"]},
+      {"title": "One row per order", "why": "A crash now repeats work, so a repeat must change nothing.", "diff": [
+        "- insert into scores",
+        "+ insert into scores ... on conflict (order_id) do update"]}
+    ],
+    "cost": "What it costs: a crash repeats up to one batch, and a slow order holds back the offset for the orders behind it."
+  }
+}

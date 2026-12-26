@@ -1,0 +1,249 @@
+{
+  "title": "Checkout to warehouse",
+  "subtitle": "Order changes travel through an outbox table and an SQS queue",
+  "hops": [
+    {"id": "app", "name": "Checkout app", "short": "App", "kind": "service", "lanes": ["App 1", "App 2"]},
+    {"id": "outbox", "name": "Outbox table", "short": "Outbox", "kind": "store"},
+    {"id": "relay", "name": "Relay", "kind": "service"},
+    {"id": "queue", "name": "SQS standard queue", "short": "Queue", "kind": "queue"},
+    {"id": "worker", "name": "Worker", "kind": "service"},
+    {"id": "warehouse", "name": "Warehouse table", "short": "Table", "kind": "sink"}
+  ],
+  "events": [
+    {"id": "1", "key": "1041", "label": "1041 paid"},
+    {"id": "2", "key": "1042", "label": "1042 paid"}
+  ],
+  "evidence": {
+    "replay": {"kind": "tested", "command": "uv run examples/outbox-by-position/replay.py", "scope": "Postgres 18, with a list as the queue"},
+    "sqs": {"kind": "assumed", "why": "AWS documentation. Not run against SQS."},
+    "worker loop": {"kind": "assumed", "why": "The example has no SQS worker loop. The replay models this order."}
+  },
+  "lenses": {
+    "loss": {
+      "before": {
+        "headline": "Order 1041 is paid. The warehouse never hears about it.",
+        "summary": "Nothing crashes and nothing logs an error. Two app instances commit out of id order, and the relay has already read past the late one.",
+        "result": "fails",
+        "hops": {
+          "app": {"does": "Writes the order and its outbox row in one transaction.", "evidence": {"kind": "code", "at": "pipeline.py:29-41"}},
+          "outbox": {"does": "Hands out ids in order. Rows can become visible in a different order.", "evidence": "replay"},
+          "relay": {"does": "Reads ids above its saved position. A row that commits late can end up behind it.", "flag": "breaks", "evidence": "replay"},
+          "queue": {"does": "Keeps a message until it is deleted, or for 4 days by default.", "evidence": "sqs"},
+          "worker": {"does": "Should delete a message only after its write commits.", "evidence": "worker loop"},
+          "warehouse": {"does": "Holds what arrived. Nothing here shows that 1041 is missing.", "evidence": "replay"}
+        },
+        "steps": [
+          {"say": "App 1 takes the payment for order 1041. Its outbox row gets id {1}, but the transaction is still open, so nobody else can see the row.", "evidence": "replay",
+           "do": [{"do": "write", "event": "1", "from": "app", "lane": "App 1", "to": "outbox", "open": true}]},
+          {"say": "App 2 takes the payment for order 1042. Its row gets id {2}.", "evidence": "replay",
+           "do": [{"do": "write", "event": "2", "from": "app", "lane": "App 2", "to": "outbox", "open": true}]},
+          {"say": "App 2 commits first. Row {2} is now visible. Row {1} is not.", "evidence": "replay",
+           "do": [{"do": "commit", "event": "2"}]},
+          {"say": "The relay asks for ids above 0. Postgres returns row {2} and says nothing about row {1}.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "id > 0", "gets": ["2"]}]},
+          {"say": "The relay sends row {2} and saves its position as 2. That also steps over row {1}.", "evidence": "replay",
+           "do": [{"do": "move", "event": "2", "from": "relay", "to": "queue"}, {"do": "position", "at": "outbox", "by": "relay", "after": "2"}]},
+          {"say": "App 1 commits. Row {1} is complete and visible, but it is behind the saved position.", "evidence": "replay",
+           "do": [{"do": "commit", "event": "1"}]},
+          {"say": "The worker writes order 1042. The warehouse packs it.", "evidence": "replay",
+           "do": [{"do": "move", "event": "2", "from": "queue", "to": "worker"}, {"do": "land", "event": "2", "from": "worker", "to": "warehouse", "value": "paid, v1, 1 box"}]},
+          {"say": "The relay asks for ids above 2 and gets nothing. It will never ask for row {1} again.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "id > 2", "gets": []}, {"do": "missing", "event": "1", "at": "warehouse"}]}
+        ]
+      },
+      "after": {
+        "headline": "Order 1041 arrives late, but it arrives.",
+        "summary": "The timing is the same. The relay now looks for unsent rows and keeps no position.",
+        "result": "none-found",
+        "hops": {
+          "app": {"does": "Writes the order and its outbox row in one transaction.", "evidence": {"kind": "code", "at": "pipeline.py:29-41"}},
+          "outbox": {"does": "Rows can still become visible out of id order. Each one stays unsent until it is marked.", "evidence": "replay"},
+          "relay": {"does": "Reads the ten oldest unsent rows. A row that commits late is still unsent.", "evidence": {"kind": "code", "at": "pipeline.py:57-62"}},
+          "queue": {"does": "Keeps a message until it is deleted, or for 4 days by default.", "evidence": "sqs"},
+          "worker": {"does": "Should delete a message only after its write commits.", "evidence": "worker loop"},
+          "warehouse": {"does": "Holds both orders at the end.", "evidence": "replay"}
+        },
+        "steps": [
+          {"say": "App 1 takes the payment for order 1041. Its outbox row gets id {1}, and the transaction stays open.", "evidence": "replay",
+           "do": [{"do": "write", "event": "1", "from": "app", "lane": "App 1", "to": "outbox", "open": true}]},
+          {"say": "App 2 takes the payment for order 1042. Its row gets id {2}.", "evidence": "replay",
+           "do": [{"do": "write", "event": "2", "from": "app", "lane": "App 2", "to": "outbox", "open": true}]},
+          {"say": "App 2 commits first. Row {2} is now visible. Row {1} is not.", "evidence": "replay",
+           "do": [{"do": "commit", "event": "2"}]},
+          {"say": "The relay asks for unsent rows. Postgres returns row {2}.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "unsent", "gets": ["2"]}]},
+          {"say": "The relay sends row {2} and marks that row as sent. It remembers nothing else.", "evidence": "replay",
+           "do": [{"do": "move", "event": "2", "from": "relay", "to": "queue"}, {"do": "mark", "event": "2", "at": "outbox", "as": "sent"}]},
+          {"say": "App 1 commits. Row {1} is visible, and it is unsent.", "evidence": "replay",
+           "do": [{"do": "commit", "event": "1"}]},
+          {"say": "The worker writes order 1042.", "evidence": "replay",
+           "do": [{"do": "move", "event": "2", "from": "queue", "to": "worker"}, {"do": "land", "event": "2", "from": "worker", "to": "warehouse", "value": "paid, v1, 1 box"}]},
+          {"say": "The relay asks for unsent rows again. This time it gets row {1}.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "unsent", "gets": ["1"]}]},
+          {"say": "The relay sends row {1} and marks it as sent.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}, {"do": "mark", "event": "1", "at": "outbox", "as": "sent"}]},
+          {"say": "The worker writes order 1041. Both orders reach the warehouse.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "land", "event": "1", "from": "worker", "to": "warehouse", "value": "paid, v1, 1 box"}]}
+        ]
+      }
+    },
+    "duplicates": {
+      "before": {
+        "headline": "One order. Two boxes packed.",
+        "summary": "The relay crashes after it sends a row and before it saves its position. After the restart it sends the same row again, and the worker packs it again.",
+        "result": "fails",
+        "hops": {
+          "app": {"does": "Writes one outbox row for each change to an order.", "evidence": {"kind": "code", "at": "pipeline.py:29-41"}},
+          "outbox": {"does": "Keeps the row, so the relay can read it again.", "evidence": "replay"},
+          "relay": {"does": "Sends first, then saves its position. A crash in between repeats the row.", "flag": "weak", "evidence": "replay"},
+          "queue": {"does": "Delivers at least once. A message also comes back if the worker is too slow to delete it.", "flag": "weak", "evidence": "sqs"},
+          "worker": {"does": "Adds a box for every message, new or not.", "flag": "breaks", "evidence": "replay"},
+          "warehouse": {"does": "Keeps one row per order, and adds the boxes up.", "evidence": {"kind": "code", "at": "pipeline.py:73-76"}}
+        },
+        "steps": [
+          {"say": "App 1 commits the payment for order 1041 and outbox row {1}.", "evidence": "replay",
+           "do": [{"do": "write", "event": "1", "from": "app", "lane": "App 1", "to": "outbox"}]},
+          {"say": "The relay asks for ids above 0 and gets row {1}.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "id > 0", "gets": ["1"]}]},
+          {"say": "The relay sends row {1} to the queue.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}]},
+          {"say": "The relay crashes. The replay models this by dropping its batch. The message is out, but the saved position is still 0.", "evidence": "replay",
+           "do": [{"do": "crash", "at": "relay"}]},
+          {"say": "The worker writes order 1041, with one box.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "land", "event": "1", "from": "worker", "to": "warehouse", "value": "paid, v1, 1 box"}]},
+          {"say": "The relay restarts and asks for ids above 0. It gets row {1} again.", "evidence": "replay",
+           "do": [{"do": "restart", "at": "relay"}, {"do": "read", "by": "relay", "at": "outbox", "asks": "id > 0", "gets": ["1"]}]},
+          {"say": "The relay sends row {1} a second time, and this time it saves its position.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}, {"do": "position", "at": "outbox", "by": "relay", "after": "1"}]},
+          {"say": "The worker can't tell that this message is a repeat. It adds a second box to order 1041.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "land", "event": "1", "from": "worker", "to": "warehouse", "value": "paid, v1, 2 boxes", "wrong": "second box"}]}
+        ]
+      },
+      "after": {
+        "headline": "The row still goes out twice. The second copy changes nothing.",
+        "summary": "The fix does not stop the repeat. The worker skips it.",
+        "result": "none-found",
+        "hops": {
+          "app": {"does": "Gives each change to an order the next version number.", "evidence": {"kind": "code", "at": "pipeline.py:33"}},
+          "outbox": {"does": "Keeps the row unsent until the relay marks it.", "evidence": "replay"},
+          "relay": {"does": "Sends first, then marks the row. A crash in between still repeats it.", "flag": "weak", "evidence": "replay"},
+          "queue": {"does": "Delivers at least once. A message also comes back if the worker is too slow to delete it.", "flag": "weak", "evidence": "sqs"},
+          "worker": {"does": "Writes only when the version is newer. A repeat is not.", "evidence": "replay"},
+          "warehouse": {"does": "Holds the version of the last write, to compare with.", "evidence": {"kind": "code", "at": "pipeline.py:85-89"}}
+        },
+        "steps": [
+          {"say": "App 1 commits the payment for order 1041 and outbox row {1}, as version 1.", "evidence": "replay",
+           "do": [{"do": "write", "event": "1", "from": "app", "lane": "App 1", "to": "outbox"}]},
+          {"say": "The relay asks for unsent rows and gets row {1}.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "unsent", "gets": ["1"]}]},
+          {"say": "The relay sends row {1} to the queue.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}]},
+          {"say": "The relay crashes. The replay models this by dropping its batch. The message is out, but the row still says unsent.", "evidence": "replay",
+           "do": [{"do": "crash", "at": "relay"}]},
+          {"say": "The worker writes order 1041 at version 1, with one box.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "land", "event": "1", "from": "worker", "to": "warehouse", "value": "paid, v1, 1 box"}]},
+          {"say": "The relay restarts, asks for unsent rows and gets row {1} again.", "evidence": "replay",
+           "do": [{"do": "restart", "at": "relay"}, {"do": "read", "by": "relay", "at": "outbox", "asks": "unsent", "gets": ["1"]}]},
+          {"say": "The relay sends row {1} a second time and marks it as sent.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}, {"do": "mark", "event": "1", "at": "outbox", "as": "sent"}]},
+          {"say": "Version 1 is not newer than version 1, so the worker skips it. Order 1041 keeps one box.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "skip", "event": "1", "at": "worker"}]}
+        ]
+      }
+    },
+    "order": {
+      "before": {
+        "events": [
+          {"id": "1", "key": "1041", "label": "1041 paid"},
+          {"id": "2", "key": "1041", "label": "1041 cancelled"}
+        ],
+        "headline": "The customer cancelled. The warehouse still says paid.",
+        "summary": "The queue hands over the cancellation first and the older payment second. The worker keeps whatever it wrote last.",
+        "result": "fails",
+        "hops": {
+          "app": {"does": "Locks the order before it takes an id, so changes to one order get ids in order.", "evidence": {"kind": "code", "at": "pipeline.py:31-40"}},
+          "outbox": {"does": "Holds both changes in the right order.", "evidence": "replay"},
+          "relay": {"does": "Reads each batch in id order.", "evidence": {"kind": "code", "at": "pipeline.py:48"}},
+          "queue": {"does": "Tries to keep the order, but does not promise it.", "flag": "weak", "evidence": {"kind": "assumed", "why": "AWS documentation for standard queues. The replay chose this order."}},
+          "worker": {"does": "Writes every message over the last one, even an older one.", "flag": "breaks", "evidence": "replay"},
+          "warehouse": {"does": "Keeps one row per order. The cancellation leaves no trace.", "evidence": "replay"}
+        },
+        "steps": [
+          {"say": "App 1 commits row {1}: order 1041 is paid.", "evidence": "replay",
+           "do": [{"do": "write", "event": "1", "from": "app", "lane": "App 1", "to": "outbox"}]},
+          {"say": "The customer cancels. App 2 commits row {2}: order 1041 is cancelled.", "evidence": "replay",
+           "do": [{"do": "write", "event": "2", "from": "app", "lane": "App 2", "to": "outbox"}]},
+          {"say": "The relay asks for ids above 0 and gets both rows, in order.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "id > 0", "gets": ["1", "2"]}]},
+          {"say": "The relay sends {1}, then {2}, and saves its position as 2.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}, {"do": "move", "event": "2", "from": "relay", "to": "queue"}, {"do": "position", "at": "outbox", "by": "relay", "after": "2"}]},
+          {"say": "The queue hands over {2} first. The worker writes cancelled.", "evidence": {"kind": "assumed", "why": "SQS standard queues can reorder. The replay chose this order."},
+           "do": [{"do": "move", "event": "2", "from": "queue", "to": "worker"}, {"do": "land", "event": "2", "from": "worker", "to": "warehouse", "value": "cancelled, v2, 0 boxes"}]},
+          {"say": "Then it hands over {1}. The worker writes paid over cancelled.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "land", "event": "1", "from": "worker", "to": "warehouse", "value": "paid, v1, 1 box", "wrong": "paid over cancelled"}]}
+        ]
+      },
+      "after": {
+        "events": [
+          {"id": "1", "key": "1041", "label": "1041 paid"},
+          {"id": "2", "key": "1041", "label": "1041 cancelled"}
+        ],
+        "headline": "The old update arrives last, and the worker ignores it.",
+        "summary": "The queue still reorders. The version number shows the worker which message is older.",
+        "result": "none-found",
+        "hops": {
+          "app": {"does": "Raises the order's version in the same transaction as the change.", "evidence": {"kind": "code", "at": "pipeline.py:33"}},
+          "outbox": {"does": "Holds both changes, each with its version.", "evidence": {"kind": "code", "at": "pipeline.py:37-40"}},
+          "relay": {"does": "Reads each batch in id order.", "evidence": {"kind": "code", "at": "pipeline.py:61"}},
+          "queue": {"does": "Tries to keep the order, but does not promise it.", "flag": "weak", "evidence": {"kind": "assumed", "why": "AWS documentation for standard queues. The replay chose this order."}},
+          "worker": {"does": "Writes only when the version is newer. Version 1 is older than 2.", "evidence": "replay"},
+          "warehouse": {"does": "Holds the version of the last write, to compare with.", "evidence": {"kind": "code", "at": "pipeline.py:85-89"}}
+        },
+        "steps": [
+          {"say": "App 1 commits row {1}: order 1041 is paid, version 1.", "evidence": "replay",
+           "do": [{"do": "write", "event": "1", "from": "app", "lane": "App 1", "to": "outbox"}]},
+          {"say": "The customer cancels. App 2 commits row {2}: order 1041 is cancelled, version 2.", "evidence": "replay",
+           "do": [{"do": "write", "event": "2", "from": "app", "lane": "App 2", "to": "outbox"}]},
+          {"say": "The relay asks for unsent rows and gets both, in order.", "evidence": "replay",
+           "do": [{"do": "read", "by": "relay", "at": "outbox", "asks": "unsent", "gets": ["1", "2"]}]},
+          {"say": "The relay sends {1}, then {2}, and marks both as sent.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "relay", "to": "queue"}, {"do": "move", "event": "2", "from": "relay", "to": "queue"}, {"do": "mark", "event": "1", "at": "outbox", "as": "sent"}, {"do": "mark", "event": "2", "at": "outbox", "as": "sent"}]},
+          {"say": "The queue hands over {2} first. The worker writes cancelled, version 2.", "evidence": {"kind": "assumed", "why": "SQS standard queues can reorder. The replay chose this order."},
+           "do": [{"do": "move", "event": "2", "from": "queue", "to": "worker"}, {"do": "land", "event": "2", "from": "worker", "to": "warehouse", "value": "cancelled, v2, 0 boxes"}]},
+          {"say": "Then it hands over {1}. Version 1 is older than 2, so the worker skips it. The order stays cancelled.", "evidence": "replay",
+           "do": [{"do": "move", "event": "1", "from": "queue", "to": "worker"}, {"do": "skip", "event": "1", "at": "worker"}]}
+        ]
+      }
+    }
+  },
+  "assumptions": [
+    {"text": "SQS behaves as AWS documents it. The replay uses a list in place of the queue.", "link": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html"},
+    {"text": "Postgres keeps every commit. A failover to a lagging replica could lose one, and then reuse its version number."},
+    {"text": "One relay runs at a time."},
+    {"text": "The sequences shown were chosen by hand. Other sequences were not searched."},
+    {"lens": "loss", "text": "The worker is never down for longer than the queue keeps messages."},
+    {"lens": "loss", "text": "The relay saves or marks only rows that SQS accepted."},
+    {"lens": "loss", "text": "Every row can be sent and every message can be written. Ten rows that always fail would block the relay."},
+    {"design": "after", "text": "Each message carries the full state of the order, and the worker sets values from it. A worker that adds to a total would break this fix."},
+    {"design": "after", "text": "Every change to an order goes through the same function, and orders are never deleted, so versions never repeat."},
+    {"design": "after", "text": "Warehouse rows are kept for longer than any message can still arrive."},
+    {"design": "after", "text": "The worker uses Postgres's default isolation level, read committed."}
+  ],
+  "fix": {
+    "changes": [
+      {
+        "title": "The relay looks for unsent rows",
+        "why": "A row that commits late is still unsent, so a later read finds it. This removes the loss shown here.",
+        "at": "pipeline.py:47, 60, 53, 66",
+        "diff": ["- where id > (select last_id from relay_position)", "+ where sent_at is null", "- update relay_position set last_id = %s", "+ update outbox set sent_at = now() where id = any(%s)"]
+      },
+      {
+        "title": "The worker compares versions",
+        "why": "A repeat has the same version and a late message has an older one. The write skips both. Boxes are now set, not added.",
+        "at": "pipeline.py:76, 88-89",
+        "diff": ["- boxes = warehouse.boxes + excluded.boxes", "+ boxes = excluded.boxes", "+ where excluded.version > warehouse.version"]
+      }
+    ],
+    "cost": "What it costs: an update for every outbox row instead of one per batch, and an index on unsent rows, which this example does not create. Either design needs a job that clears old rows. The relay can still send a row twice, and the queue can still reorder. The fix relies on the worker to skip those messages."
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "title": "Profile changes to search",
+  "subtitle": "Two workers copy profile changes into a search index and skip event ids they have seen",
+  "hops": [
+    {"id": "api", "name": "Profile API", "short": "API", "kind": "service"},
+    {"id": "queue", "name": "SQS standard queue", "short": "Queue", "kind": "queue"},
+    {"id": "workers", "name": "Workers", "kind": "service", "lanes": ["Worker 1", "Worker 2"]},
+    {"id": "seen", "name": "Seen events", "short": "Seen", "kind": "store"},
+    {"id": "index", "name": "Search index", "short": "Index", "kind": "sink"}
+  ],
+  "designs": {"before": "Skip seen ids", "after": "Compare versions"},
+  "events": [
+    {"id": "1", "key": "User 7", "label": "name is Ana"},
+    {"id": "2", "key": "User 7", "label": "name is Anna"}
+  ],
+  "evidence": {
+    "design": {"kind": "assumed", "why": "A design written for this example. Nothing was run."},
+    "sqs": {"kind": "assumed", "why": "AWS documentation. Not run against SQS."},
+    "index": {"kind": "assumed", "why": "Elasticsearch documentation for external versions. Not run."}
+  },
+  "lenses": {
+    "duplicates": {
+      "before": {
+        "headline": "The repeat is skipped. This part works.",
+        "summary": "The second worker finds the event id and stops.",
+        "result": "none-found",
+        "hops": {
+          "api": {"does": "Sends one event for each profile change.", "evidence": "design"},
+          "queue": {"does": "Delivers at least once, so an event can come twice.", "flag": "weak", "evidence": "sqs"},
+          "workers": {"does": "Look up the event id before they write.", "evidence": "design"},
+          "seen": {"does": "Remembers every event id that was written.", "evidence": "design"},
+          "index": {"does": "Keeps one document per user.", "evidence": "design"}
+        },
+        "steps": [
+          {"say": "User 7 sets their name to Ana. Event {1} goes on the queue.", "evidence": "design", "do": [
+            {"do": "start", "event": "1", "at": "api"},
+            {"do": "move", "event": "1", "from": "api", "to": "queue"}]},
+          {"say": "Worker 1 takes {1}. The id is new.", "evidence": "design", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "workers", "lane": "Worker 1"}]},
+          {"say": "It writes the document and remembers the id.", "evidence": "design", "do": [
+            {"do": "land", "event": "1", "from": "workers", "to": "index", "value": "is Ana"},
+            {"do": "state", "at": "seen", "text": "seen 1"}]},
+          {"say": "The queue delivers {1} a second time, to worker 2.", "evidence": "sqs", "do": [
+            {"do": "start", "event": "1", "at": "queue"},
+            {"do": "move", "event": "1", "from": "queue", "to": "workers", "lane": "Worker 2"}]},
+          {"say": "Worker 2 finds the id and skips the event.", "evidence": "design", "do": [
+            {"do": "skip", "event": "1", "at": "workers"}]}
+        ]
+      },
+      "after": {
+        "headline": "The repeat has the same version, so it is refused.",
+        "summary": "One comparison replaces the table of seen ids.",
+        "result": "none-found",
+        "hops": {
+          "api": {"does": "Raises the profile's version with each change.", "evidence": "design"},
+          "queue": {"does": "Delivers at least once, so an event can come twice.", "flag": "weak", "evidence": "sqs"},
+          "workers": {"does": "Send the version with every write.", "evidence": "design"},
+          "seen": {"does": "No longer needed for this.", "evidence": "design"},
+          "index": {"does": "Refuses a write whose version is not higher.", "evidence": "index"}
+        },
+        "steps": [
+          {"say": "User 7 sets their name to Ana. Event {1} goes out with version 1.", "evidence": "design", "do": [
+            {"do": "start", "event": "1", "at": "api"},
+            {"do": "move", "event": "1", "from": "api", "to": "queue"}]},
+          {"say": "Worker 1 takes {1}.", "evidence": "design", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "workers", "lane": "Worker 1"}]},
+          {"say": "It writes the document with version 1.", "evidence": "design", "do": [
+            {"do": "land", "event": "1", "from": "workers", "to": "index", "value": "is Ana, v1"}]},
+          {"say": "The queue delivers {1} a second time, to worker 2.", "evidence": "sqs", "do": [
+            {"do": "start", "event": "1", "at": "queue"},
+            {"do": "move", "event": "1", "from": "queue", "to": "workers", "lane": "Worker 2"}]},
+          {"say": "Version 1 is not higher than version 1. The index refuses the write, and worker 2 drops the event.", "evidence": "index", "do": [
+            {"do": "skip", "event": "1", "at": "workers", "label": "refused"}]}
+        ]
+      }
+    },
+    "order": {
+      "before": {
+        "headline": "Anna fixes a typo. Search keeps the typo.",
+        "summary": "The event ids are different, so the duplicate check lets both through. It says nothing about which one is newer.",
+        "result": "fails",
+        "hops": {
+          "api": {"does": "Sends one event for each profile change.", "evidence": "design"},
+          "queue": {"does": "Tries to keep the order, but does not promise it.", "flag": "weak", "evidence": "sqs"},
+          "workers": {"does": "Check whether an event is new, not whether it is newer.", "flag": "breaks", "evidence": "design"},
+          "seen": {"does": "Knows which ids were written, but not their order.", "evidence": "design"},
+          "index": {"does": "Keeps one document per user. The last write wins.", "evidence": "design"}
+        },
+        "steps": [
+          {"say": "User 7 signs up as Ana. Event {1} goes on the queue.", "evidence": "design", "do": [
+            {"do": "start", "event": "1", "at": "api"},
+            {"do": "move", "event": "1", "from": "api", "to": "queue"}]},
+          {"say": "They correct it to Anna. Event {2} goes on the queue.", "evidence": "design", "do": [
+            {"do": "start", "event": "2", "at": "api"},
+            {"do": "move", "event": "2", "from": "api", "to": "queue"}]},
+          {"say": "Worker 2 gets {2} first. The id is new, so it writes Anna.", "evidence": "sqs", "do": [
+            {"do": "move", "event": "2", "from": "queue", "to": "workers", "lane": "Worker 2"},
+            {"do": "land", "event": "2", "from": "workers", "to": "index", "value": "is Anna"},
+            {"do": "state", "at": "seen", "text": "seen 2"}]},
+          {"say": "Worker 1 gets {1}. That id is new too.", "evidence": "sqs", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "workers", "lane": "Worker 1"}]},
+          {"say": "It writes Ana over Anna. Both events count as handled, so nothing will repair this.", "evidence": "design", "do": [
+            {"do": "land", "event": "1", "from": "workers", "to": "index", "value": "is Ana", "wrong": "Ana over Anna"},
+            {"do": "state", "at": "seen", "text": "seen 1 and 2"}]}
+        ]
+      },
+      "after": {
+        "headline": "The old name arrives last and is refused.",
+        "summary": "The queue still reorders. The version tells the index which event is newer.",
+        "result": "none-found",
+        "hops": {
+          "api": {"does": "Raises the profile's version with each change.", "evidence": "design"},
+          "queue": {"does": "Tries to keep the order, but does not promise it.", "flag": "weak", "evidence": "sqs"},
+          "workers": {"does": "Send the version with every write.", "evidence": "design"},
+          "seen": {"does": "No longer needed for this.", "evidence": "design"},
+          "index": {"does": "Refuses a write whose version is not higher.", "evidence": "index"}
+        },
+        "steps": [
+          {"say": "User 7 signs up as Ana. Event {1} goes out with version 1.", "evidence": "design", "do": [
+            {"do": "start", "event": "1", "at": "api"},
+            {"do": "move", "event": "1", "from": "api", "to": "queue"}]},
+          {"say": "They correct it to Anna. Event {2} goes out with version 2.", "evidence": "design", "do": [
+            {"do": "start", "event": "2", "at": "api"},
+            {"do": "move", "event": "2", "from": "api", "to": "queue"}]},
+          {"say": "Worker 2 gets {2} first and writes Anna, version 2.", "evidence": "sqs", "do": [
+            {"do": "move", "event": "2", "from": "queue", "to": "workers", "lane": "Worker 2"},
+            {"do": "land", "event": "2", "from": "workers", "to": "index", "value": "is Anna, v2"}]},
+          {"say": "Worker 1 gets {1}.", "evidence": "sqs", "do": [
+            {"do": "move", "event": "1", "from": "queue", "to": "workers", "lane": "Worker 1"}]},
+          {"say": "Version 1 is lower than version 2. The index refuses the write and keeps Anna.", "evidence": "index", "do": [
+            {"do": "skip", "event": "1", "at": "workers", "label": "refused"}]}
+        ]
+      }
+    }
+  },
+  "assumptions": [
+    {"text": "The Profile API raises the version in the same transaction as the change.", "design": "after"},
+    {"text": "The index supports external versions, as Elasticsearch does.", "design": "after", "link": "https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-index_.html"},
+    {"text": "A worker that crashes between the write and the mark repeats the same write, which changes nothing.", "design": "before"},
+    {"text": "The sequences shown were chosen by hand. Other sequences were not searched."}
+  ],
+  "fix": {
+    "changes": [
+      {"title": "Compare versions, not ids", "why": "A repeat has the same version and a late event has a lower one. One check stops both.", "diff": [
+        "- if event.id in seen: return",
+        "- index.put(user_id, document)",
+        "+ index.put(user_id, document, version=event.version, version_type=\"external\")"]}
+    ],
+    "cost": "What it costs: every change needs a version from the source, and a delete must keep its version so that an old event can't bring the document back."
+  }
+}
