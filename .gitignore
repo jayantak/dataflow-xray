@@ -1,0 +1,4 @@
+.DS_Store
+.claude/local/
+node_modules/
+/out/
