@@ -18,10 +18,8 @@ jobs:
         python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m unittest discover tests
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --no-project --python ${{ matrix.python }} python -m unittest discover tests
 
   pages:
     name: pages in Chrome
