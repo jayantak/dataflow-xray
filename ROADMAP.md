@@ -3,16 +3,16 @@
 ## Status (2026-12-26)
 
 Version 0.1 is built: the skill, the script, the page template, four examples, tests and plugin files. The repository
-is public.
+is public, and the live examples are at [jayantak.com/dataflow-xray](https://jayantak.com/dataflow-xray/).
+
+That page is a copy of `docs/`, kept in the owner's website repository. After a change to `docs/`, run
+`python3 tools/sync-dataflow-xray.py` there. GitHub Pages is on too, but its address redirects to the same page.
 
 ## Next steps, in order
 
-1. **Get the live examples online** (owner's decision on where). GitHub Pages is on, from `main` and `/docs`, but its
-   address redirects to the owner's own domain, which another host serves, so the links return 404. Then upload
-   `docs/img/social.png` as the social preview.
-2. **Tag 0.1.0** after CI passes and the live links work.
-3. **List it** where people look for skills: the skill directories, and one short post with the outbox page.
-4. **Try it on a real repository**, with a person who has not seen it. Watch where they get stuck.
+1. **Upload `docs/img/social.png`** as the social preview, in the repository settings (owner).
+2. **List it** where people look for skills: the skill directories, and one short post with the outbox page.
+3. **Try it on a real repository**, with a person who has not seen it. Watch where they get stuck.
 
 ## Later
 
