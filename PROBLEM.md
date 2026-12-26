@@ -1,6 +1,6 @@
 # Problem statement
 
-**Status:** draft, 2026-12-26. No code yet. Items under "Proposed" and "Open questions" are not decided.
+**Status:** version 0.1 is built, 2026-12-26. [ROADMAP.md](ROADMAP.md) has what is left.
 
 ## Problem
 
@@ -26,11 +26,11 @@ batch loads, warehouses.
 
 | Part | What it does |
 |---|---|
-| **Map** | Sources, services, queues, jobs and tables, with data moving through them |
-| **Lenses** | Loss, duplicates, order. Switch one on, and each hop shows what it guarantees and where that breaks |
-| **Failure replay** | Pick a weak hop and step through the exact sequence: the event that vanishes, the old value that wins |
+| **Chart** | The map and the replay in one: hops run down the side, time runs across, and each event is a line |
+| **Lenses** | Loss, duplicates, order. Switch one on, and each hop shows what it promises and where that breaks |
+| **Steps** | Step through the exact sequence: the event that vanishes, the old value that wins |
 | **Evidence** | Every claim is marked **code** (with file and line), **assumed** (with the reason) or **tested** (with the command) |
-| **Before and after** | Two designs side by side, to show what a fix changes |
+| **Before and after** | The same bad luck at the same step, in the first design and with the fix |
 
 ## Principles
 
@@ -57,6 +57,15 @@ Two agents asked to design an outbox pipeline from scratch both avoided the firs
 **What this means:** finding the bug is not the gap. Showing it is.
 **Limits:** four small designs. Nothing was tested on a large codebase.
 
+The first page went through eight design reviews by agents, 2026-12-26. What changed the design:
+
+- Two readers who had never seen the page explained the loss correctly from the last picture alone. Both were agents.
+  No person outside the project has tried it.
+- Colour was doing two jobs. Now crimson appears only where data goes wrong.
+- A row in a table and a message in a queue behave differently, so they are drawn differently. The row stays, and a
+  read takes a copy.
+- A wide batch, a join and a loop back to an earlier service made unreadable charts. They are out of scope for 0.1.
+
 ## What exists
 
 From docs and source, not from use.
@@ -71,16 +80,18 @@ From docs and source, not from use.
 
 Ideas are free to borrow. Copied code keeps its license notice.
 
-## Proposed scope for version 0.1
+## Scope of version 0.1
 
 - One skill that works in Claude Code, and in other agents that read `SKILL.md`.
 - The agent writes a small **data file** that describes the pipeline. A fixed **page template** draws it. The agent
   does not write page code, so every page looks right and the file can be checked by a script.
 - One self-contained HTML file as output, which works offline.
-- Three lenses, failure replay, evidence labels. Before and after if it fits.
-- Three worked examples: the first three designs in the table above.
+- Three lenses, steps, evidence labels, before and after.
+- At most 7 hops, 10 steps and 3 events on a page. If a pipeline branches, the page draws one branch and names the rest.
+- Four worked examples: the first three designs in the table above, and a Kafka consumer. The "after" views cover the
+  sound design.
 
-**Out of scope:** an MCP server, a live canvas, load or cost simulation, a failure-search engine, and lenses for
+**Out of scope:** batch loads, stream joins, loops, an MCP server, a live canvas, load or cost simulation, a failure-search engine, and lenses for
 freshness, backfills or personal data. Some of these may come later.
 
 ## Done means
@@ -105,9 +116,8 @@ freshness, backfills or personal data. Some of these may come later.
 - **Wrong but convincing.** The page can make a bad analysis look right. Principle 3 is the defence, and it is partial.
 - **Used once per design.** It has to be good enough to reach for again.
 
-## Open questions
+## Decided
 
-1. Is `dataflow-xray` the right name? No match on npm or in GitHub repository names on 2026-12-26.
-2. What should it look like? This matters most, and comes first.
-3. Which pipeline should the first page show? Suggested: the outbox that loses an event with no crash.
-4. When may a claim be marked "tested"?
+- **Look:** a chart like a train timetable. Approved by the owner on the first page.
+- **When a claim is "tested":** a command ran and showed it, and the label says what was real and what stood in for
+  something else. The outbox example compares every step on the page with Postgres.

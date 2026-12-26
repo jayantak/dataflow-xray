@@ -1,0 +1,32 @@
+{
+  "name": "dataflow-xray",
+  "owner": {
+    "name": "jayantak",
+    "url": "https://github.com/jayantak"
+  },
+  "metadata": {
+    "description": "Shows where a data pipeline can lose, duplicate or reorder data."
+  },
+  "plugins": [
+    {
+      "name": "dataflow-xray",
+      "source": "./",
+      "description": "Shows where a data pipeline can lose, duplicate or reorder data, on one interactive page you can step through. For outboxes, queues, streams, consumers, change data capture, retries and dedupe steps.",
+      "version": "0.1.0",
+      "license": "MIT",
+      "category": "development",
+      "keywords": [
+        "data-engineering",
+        "data-pipeline",
+        "outbox-pattern",
+        "kafka",
+        "sqs",
+        "cdc",
+        "exactly-once",
+        "idempotency",
+        "visualization",
+        "skills"
+      ]
+    }
+  ]
+}
