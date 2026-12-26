@@ -7,9 +7,9 @@
 queue or a stream, and get one page that shows where data can be lost, duplicated or reordered. Step through it and see
 the exact moment it goes wrong.
 
-[![Order 1041 is paid, and the warehouse never hears about it. Its line turns crimson in the outbox table, where the relay has already read past it.](docs/img/outbox-by-position.png)](https://jayantak.github.io/dataflow-xray/outbox-by-position.html)
+[![Order 1041 is paid, and the warehouse never hears about it. Its line turns crimson in the outbox table, where the relay has already read past it.](docs/img/outbox-by-position.png)](https://jayantak.com/dataflow-xray/outbox-by-position.html)
 
-**[Try the live examples](https://jayantak.github.io/dataflow-xray/)**
+**[Try the live examples](https://jayantak.com/dataflow-xray/)**
 
 Agents are good at finding these bugs. They explain them in a wall of text. The failure is a sequence across several
 parts, and a sequence is easier to watch than to read.
