@@ -78,7 +78,7 @@ python3 skills/dataflow-xray/scripts/xray.py build examples/kafka-early-commit/k
   not a proof.
 - The script checks that a sequence is possible and that each claim names its evidence. It can't check that the claim
   is true. Read the assumptions.
-- One path at a time: 7 hops, 10 steps, 3 events. Batch loads, stream joins and loops do not fit.
+- One path at a time: 7 hops, 10 steps, 3 events. Stream joins and loops do not fit.
 
 ## Credits
 

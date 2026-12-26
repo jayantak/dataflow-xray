@@ -133,6 +133,10 @@ class Refusals(unittest.TestCase):
         self.refused(outbox([{"do": "teleport"}]), "no action called")
         self.refused(outbox([write("1", speed=3)]), "unknown speed")
 
+    def test_wrong_on_an_empty_read(self):
+        data = outbox([write("1")], [{**read(), "wrong": "skips 1"}])
+        self.refused(data, 'use "missing"')
+
     def test_limits(self):
         self.refused(outbox(*[[{"do": "state", "at": "relay", "text": "x"}]] * 11), "the chart holds 10")
 
@@ -144,6 +148,12 @@ class Pages(unittest.TestCase):
             source.write_text(json.dumps(data), encoding="utf-8")
             self.assertEqual(xray.main(["build", str(source)]), 0)
             return page.read_text(encoding="utf-8")
+
+    def test_a_stale_row_says_what_it_says(self):
+        data = outbox([write("1")], [{"do": "missing", "event": "1", "at": "table", "text": "still says open"}], result="fails", breaks="relay")
+        page, problems = xray.compile_file(data, ROOT)
+        self.assertEqual(problems, [])
+        self.assertEqual(page["lenses"]["loss"]["before"]["steps"][1]["cells"]["table"], [[{"missing": "1 still says open"}]])
 
     def test_text_cannot_close_the_script_tag(self):
         data = outbox([write("1")])

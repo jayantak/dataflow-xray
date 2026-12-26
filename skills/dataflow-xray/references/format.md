@@ -73,11 +73,11 @@ A worker marks a message as seen, crashes, and then skips the retry.
 | `hops` | yes | The path, in order. At most 7 |
 | `events` | yes | The records to follow. At most 3 |
 | `lenses` | yes | `loss`, `duplicates`, `order`. Leave out the ones with nothing to show |
-| `assumptions` | yes | A list of `{"text"}`, each with an optional `lens`, `design` and `link` |
+| `assumptions` | yes | A list of `{"text": "..."}`. Add `"lens": "loss"` or `"design": "after"` to show it only there, and `link` for a source |
 | `evidence` | | Named evidence, so that you write it once |
 | `designs` | | Names for the switch: `{"before": "Auto commit", "after": "Commit after the write"}` |
 | `branches` | | Paths that are not drawn: `{"after": "<hop id>", "name": "Email group", "note": "has its own offset"}` |
-| `fix` | | `{"changes": [{"title", "why", "at", "diff": ["- old", "+ new"]}], "cost": "What it costs: ..."}` |
+| `fix` | | `{"changes": [{"title", "why", "at", "diff": ["- old", "+ new"]}], "cost": "What it costs: ..."}`. `at` is a file and line, such as `relay.py:47` |
 
 **A hop** has `id`, `name`, `kind`, and maybe `short` (one word, for phones) and `lanes` (names of parallel instances,
 such as `["Worker 1", "Worker 2"]`). If a hop has lanes, each action that arrives there says which `lane`.
@@ -90,7 +90,7 @@ such as `["Worker 1", "Worker 2"]`). If a hop has lanes, each action that arrive
 | `sink` | Where the data should end up | One line per key |
 
 **An event** has `id` (1 or 2 characters), `label` ("1041 paid") and maybe `key` ("1041"). Two events with the same key
-change the same thing, so the later write replaces the earlier one. In a store, the events are in id order: the order
+change the same thing, so the later write replaces the earlier one. One event can stand for a group: "rows 501 to 600". In a store, the events are in id order: the order
 of this list.
 
 ## Evidence
@@ -100,8 +100,10 @@ Each hop and each step needs `evidence`: a name from the `evidence` table, or an
 | Kind | Needs | Example |
 |---|---|---|
 | `code` | `at` | `{"kind": "code", "at": "src/relay.py:44-48"}`. The script checks that the lines exist under `--root` |
-| `tested` | `command`, `scope` | `{"kind": "tested", "command": "uv run replay.py", "scope": "Postgres 18, with a list as the queue"}` |
+| `tested` | `command`, `scope` (a few words: what was real, what stood in) | `{"kind": "tested", "command": "uv run replay.py", "scope": "Postgres 18, with a list as the queue"}` |
 | `assumed` | `why` | `{"kind": "assumed", "why": "AWS documentation. Not run against SQS."}` |
+
+`command` is what someone types at the root of the repository. Code you propose but that does not exist yet is `assumed`.
 
 ## Views
 
@@ -133,9 +135,11 @@ neither.
 | `skip` | `event`, `at`, maybe `label` | A service drops the copy on purpose |
 | `crash`, `restart` | `at` | A service dies, and comes back. What it held in memory is gone, unless you `move` it back to a queue |
 | `state` | `at`, `text` | A short note on a hop that stays until the next one. `""` clears it |
-| `missing` | `event`, `at` | At the end, the sink does not have this event |
+| `missing` | `event`, `at`, maybe `text` | At the end, the sink does not have this event. If it has an old value instead, say so: `"text": "still says open"` |
 
-Add `"wrong": "second box"` to the action where data goes wrong. The words label the line, and the line turns crimson.
+Add `"wrong": "second box"` to the `move`, `land` or `skip` where data goes wrong. The words label the line, and the line
+turns crimson. A loss needs no `wrong`: a position that steps over a row and an event that is `missing` turn crimson by
+themselves.
 
 The script refuses what could not happen: a read of an uncommitted row, a read behind the saved position, work in a
 service that is down, or a move from a place the event is not in.
@@ -144,9 +148,15 @@ service that is down, or a move from a place the event is not in.
 
 | Failure | How to show it |
 |---|---|
-| Position moves past a late commit | `write` both with `open`, `commit` the second, `read`, `position`, `commit` the first, `read` with `gets: []`, `missing` |
+| Position moves past a late commit | `write` the first with `open`, `write` the second, `read`, `position`, `commit` the first, `read` with `gets: []`, `missing` |
 | Offset saved before the work | `read` two, `position` after the second, `land` the first, `crash`, `restart`, `read` with `gets: []`, `missing` |
+| Position splits rows with one timestamp | `write` both, `read` the first, `position` after the **second** (they share the timestamp), `read` with `gets: []`, `missing` |
 | Marker saved before the work | The file above |
 | Sent, then crashed before saving that | `read`, `move`, `crash`, `restart`, `read` again, `move`, `land` with `wrong` |
 | Queue delivers twice | `start` the same event at the queue a second time |
 | Late event wins | Two events with one `key`. `move` and `land` the second, then the first with `wrong` |
+
+**Two failures in one lens:** make two files, one for each. A page shows one sequence per lens.
+
+**A fix that saves a position behind rows it has read** (to read them again) has no position line. Use `state` on the
+reader: `"text": "Saved xid 700"`.

@@ -167,6 +167,7 @@ a.ev:hover { text-decoration: underline; }
 .cap .e0 { --c: #6cc7dd; } .cap .e1 { --c: #eaf5f7; } .cap .e2 { --c: #d3ce94; }
 .src { font-size: 14px; line-height: 1.4; color: var(--bar-soft); }
 .src .ev { color: var(--on-bar); }
+.src { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 /* Below the chart */
 .below { padding-top: 52px; padding-bottom: 40px; display: grid; gap: 56px; max-width: 1384px; margin-left: 0; }
@@ -508,7 +509,6 @@ function drawMarks(v) {
 }
 
 /* Labels go wherever they touch the least. */
-const pen = document.createElement("canvas").getContext("2d");
 function placeLabels(v, all) {
   const want = [];
   const say = (t, xy, text, prio, cls = "") => want.push({t, xy, text, prio, cls});
@@ -527,7 +527,7 @@ function placeLabels(v, all) {
   }
   for (const s of v.states) say(s.t, G.xy(s.t, s.hop, stateAt(s.hop)), s.text, 1);
   for (const s of v.scans) if (s.asks) say(s.t, G.xy(s.t, s.by, .8), s.asks, 1, "q");
-  for (const m of v.missing) say(m.t, G.xy(G.stop, m.hop, m.f), "missing", 0, "bad");
+  for (const m of v.missing) say(m.t, G.xy(G.stop, m.hop, m.f), m.text || "missing", 0, "bad");
   const seen = new Set(G.wide ? [] : v.events.map(e => e.id));
   for (const r of v.rails) if (!seen.has(r.event)) { say(r.t0, G.xy(r.t0, r.from, r.f), label(v, r.event), 2, "of e" + rank(r.event)); seen.add(r.event); }
   for (const c of v.copies) if (!c.tap && !seen.has(c.event)) { say(c.stays[0].in, G.xy(c.stays[0].in, c.stays[0].hop, c.stays[0].f), label(v, c.event), 2, "of e" + rank(c.event)); seen.add(c.event); }
@@ -535,7 +535,7 @@ function placeLabels(v, all) {
   if (G.wide) for (const h of HOPS) (h.lanes || []).forEach((n, i) => {
     const y = G.lane(h.id, (i + .5) / h.lanes.length) - 8;
     say(0, [0, y], n, 4, "lanename");
-    Object.assign(want[want.length - 1], {only: true, inside: [0, 1, .5, .25, .75].map(f => [5 + f * (G.w - 70), y])});
+    Object.assign(want[want.length - 1], {only: true, inside: [y, y - 15, y + 15].flatMap(at => [0, 1, .5, .25, .75].map(f => [5 + f * (G.w - 90), at]))});
   });
 
   const dots = [], done = [], H = G.wide ? G.across : G.len + TAIL;
@@ -553,8 +553,10 @@ function placeLabels(v, all) {
     for (let j = 0; j <= n; j++) dots.push([a[0] + (b[0] - a[0]) * j / (n || 1), a[1] + (b[1] - a[1]) * j / (n || 1), 2]);
   });
   return want.sort((a, b) => a.prio - b.prio).map(l => {
-    pen.font = l.cls === "q" ? "500 12.5px 'Martian Mono Variable', monospace" : "700 14px 'Instrument Sans Variable', sans-serif";
-    const w = pen.measureText(l.text).width * (l.cls === "q" ? .78 : 1) + 2, h = 15, [x, y] = l.xy;
+    const node = el("text", {class: "lab " + l.cls}, l.text);
+    $("svg").append(node);
+    const w = node.getComputedTextLength() + 2, h = 15, [x, y] = l.xy;
+    node.remove();
     let best = null;
     const tryAt = (lx, ly, base) => {
       if (lx < 3 || ly < 2 || lx + w > G.w - 3 || ly + h > H - 2) return;
@@ -569,9 +571,9 @@ function placeLabels(v, all) {
       [x - w / 2, y - o - h / 2 - 2], [x - w / 2, y + o - h / 2 + 2], [x + o + 4, y - h / 2], [x - o - w - 4, y - h / 2],
     ].forEach(([lx, ly], side) => tryAt(lx, ly, far * 5 + side)));
     // On a phone, a label that has no clear spot is dropped unless it names the failure.
-    if (!best || best.cost >= 1000 || (!G.wide && l.prio > 1 && best.cost > 60)) return null;
+    if (!best || best.cost >= 1000 || (l.only && best.cost > 20) || (!G.wide && l.prio > 1 && best.cost > 60)) return null;
     done.push(best);
-    const node = el("text", {x: best.x, y: best.y + 12, class: "lab " + l.cls}, l.text);
+    node.setAttribute("x", best.x); node.setAttribute("y", best.y + 12);
     return {t: l.t, node};
   }).filter(Boolean);
 }
@@ -764,7 +766,7 @@ function paintView(keepNow) {
   HOPS.forEach(h => note(v.hops[h.id].ev, h.name));
   v.steps.forEach((s, i) => note(s.ev, `step ${i + 1}`));
   $("basis").innerHTML = list([...groups.values()].map(({e, who}) => `<li>${ev(e, false)}<div>${esc(who.join(", "))}<br><span>${
-    e.kind === "tested" ? `${esc(e.scope)}. <code>${esc(e.command)}</code>` : e.kind === "code" ? `<code>${esc(e.at)}</code>` : esc(e.why)}</span></div></li>`));
+    e.kind === "tested" ? `${esc(e.scope.replace(/\.$/, ""))}. <code>${esc(e.command)}</code>` : e.kind === "code" ? `<code>${esc(e.at)}</code>` : esc(e.why)}</span></div></li>`));
   const mine = D.assumptions.filter(a => (!a.lens || a.lens === S.lens) && (!a.design || a.design === S.design));
   $("assume").innerHTML = list(mine.map(a => `<li>${esc(a.text)}${/^https?:/.test(a.link || "") ? ` <a href="${esc(a.link)}">Source</a>` : ""}</li>`));
   S.now = S.step;

@@ -66,6 +66,11 @@ The first page went through eight design reviews by agents, 2026-12-26. What cha
   read takes a copy.
 - A wide batch, a join and a loop back to an earlier service made unreadable charts. They are out of scope for 0.1.
 
+**Trial in a clean session,** 2026-12-26: Sonnet, one prompt, a small export job it had not seen. It found two real
+losses, reproduced both on Postgres, and built two pages with no hand fixes. One page was wrong at first: a healthy
+event turned crimson, and the script did not object. The agent saw it on the page. The script now refuses that case.
+One run, so this shows that it can work, not how often.
+
 ## What exists
 
 From docs and source, not from use.

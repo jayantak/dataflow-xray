@@ -39,8 +39,9 @@ VERBS = {
     "crash": ({"at"}, set()),
     "restart": ({"at"}, set()),
     "state": ({"at", "text"}, set()),
-    "missing": ({"event", "at"}, set()),
+    "missing": ({"event", "at"}, {"text"}),
 }
+CAN_GO_WRONG = ("move", "land", "skip")
 
 
 class Problem(Exception):
@@ -232,7 +233,8 @@ class Replay:
             self.states.append({"hop": self.hop(a["at"]), "t": t + d / 2, "t1": None, "text": a["text"]})
 
     def miss(self, a, t, d):
-        self.missing.append({"event": self.event(a["event"]), "hop": self.hop(a["at"], "sink"), "t": t + d})
+        self.missing.append({"event": self.event(a["event"]), "hop": self.hop(a["at"], "sink"), "t": t + d,
+                             "text": a.get("text", "")})
         self.failed = True
 
     def label(self, t, where, text, rank, tone=""):
@@ -254,12 +256,10 @@ class Replay:
                     raise Problem(f'step {k + 1}, action {i + 1} ({a["do"]}): {p}') from None
                 if a.get("wrong"):
                     self.failed = True
-                    if a["do"] in ("read", "move", "skip", "land"):
-                        copy = self.copies[-1] if a["do"] == "read" else next(
-                            c for c in reversed(self.copies) if c["event"] == a["event"])
-                        copy["wrong"] = copy["wrong"] or t
-                        if a["do"] != "skip" and isinstance(a["wrong"], str):
-                            self.label(t + d, ("stay", copy, -1), a["wrong"], 0, "bad")
+                    copy = next(c for c in reversed(self.copies) if c["event"] == a["event"])
+                    copy["wrong"] = copy["wrong"] or t
+                    if a["do"] != "skip" and isinstance(a["wrong"], str):
+                        self.label(t + d, ("stay", copy, -1), a["wrong"], 0, "bad")
             self.steps.append({
                 "say": step["say"], "ev": step["evidence"], "cells": {h: self.cell(h) for h in self.order},
                 "open": [r["event"] for r in self.rails.values() if r["commit"] is None],
@@ -275,7 +275,7 @@ class Replay:
                     {"dim": "not visible yet"} if r["commit"] is None
                     else {"bad": "never read"} if r["closed"]
                     else {"bad": "behind the position"} if r["passed"]
-                    else {"dim": r["as"] or ("read" if r["done"] else "waiting" if not r["taps"] else "being sent")}
+                    else {"dim": r["as"] or ("read" if r["taps"] else "waiting")}
                 )
                 lines.append([{"token": r["event"], "hollow": r["commit"] is None},
                               " " + self.events[r["event"]]["label"] + " ", status])
@@ -284,7 +284,7 @@ class Replay:
                 lines.append([{"bad": f"{key} {v['text']}"}] if v["bad"] else [f"{key} ", v["text"]])
             for m in self.missing:
                 if m["hop"] == hop_id:
-                    lines.append([{"missing": f'{self.key(m["event"])} is not here'}])
+                    lines.append([{"missing": f'{self.key(m["event"])} {m["text"] or "is not here"}'}])
         else:
             if self.is_down(hop_id):
                 lines.append([{"b": "Down"}])
@@ -540,6 +540,8 @@ def compile_file(data, root):
                     fields = set(a) - {"do", "wrong"}
                     if must - fields:
                         out.append(f'{where}, action {i} ({verb}): missing {", ".join(sorted(must - fields))}')
+                    if a.get("wrong") and verb not in CAN_GO_WRONG:
+                        out.append(f'{where}, action {i} ({verb}): "wrong" goes on {", ".join(CAN_GO_WRONG)}. For a loss, use "missing"')
                     if fields - must - may:
                         out.append(f'{where}, action {i} ({verb}): unknown {", ".join(sorted(fields - must - may))}')
                 steps.append({**s, "evidence": evidence_of(data, s.get("evidence"), where, root, out)})

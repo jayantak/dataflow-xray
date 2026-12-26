@@ -32,7 +32,9 @@ happen, and builds one HTML page. You never write page code or coordinates.
 
    Fix every problem it prints. If it says a step could not happen, the sequence is wrong, not the script. Think again
    about the failure before you change the wording.
-6. **Look at the page** if you have a browser tool. Step through it, and check that the last step shows the failure.
+6. **Look at every view** if you have a browser tool. Add the view to the address: `name.html#loss/before/8` is the lens,
+   the design and the step. Check that the last step shows the failure, and that crimson is only on what went wrong. The
+   script can't check that the picture tells the right story.
 7. **Tell the user** what fails and where, in two or three sentences. Give the path to the page. Say which claims are
    assumed, because those are the ones they should check.
 
@@ -73,5 +75,5 @@ happen, and builds one HTML page. You never write page code or coordinates.
 
 ## What it cannot draw
 
-Batch loads with thousands of rows, joins of two streams, and loops back to an earlier service. Say so and explain it
-in text instead of forcing it into the format.
+Joins of two streams, loops between services, and a batch where each row matters. A batch that fails as a group is
+fine: one event can stand for "rows 501 to 600". For the rest, say so and explain it in text.
